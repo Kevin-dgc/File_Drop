@@ -1,30 +1,52 @@
 # imports
 
+import argparse
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+from flask import Flask, abort, g, jsonify, request, send_file
+
+# Static variables
+
+server_dir = os.path.dirname(os.path.abspath(__file__))
+data_dir = os.path.join(server_dir, "server_data")
+encrypted_dir = os.path.join(data_dir, "encrypted_files")
+db_path = os.path.join(data_dir, "filedrop.db")
+
 # Storage
 
 def initStorage():
     # makes server storage directory
-    pass
 
 def getDataBase():
     # opens one database connection
-    pass
+    if "db" not in g:
+        g.db = sqlite3.connect(DB_PATH)
+        g.db.row_factory = sqlite3.Row
+    return g.db
 
 def closeDataBase(error):
     # closes the database connection
-    pass
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
 
 def storedPath(storedName):
     # returns path of stored file
-    pass
+    return os.path.join(encrypted_dir, f"{uploadId}_{part}")
 
 def saveEncryptedFile(fileData):
     # saves uploaded bytes
-    pass
+    fileData.save(storedPath(uploadId, part))
 
 def deleteStoredFiles(L):
     # deletes all stored files
-    pass
+    for part in PARTS:
+        try:
+            os.remove(storedPath(uploadId, part))
+        except FileNotFoundError:
+            pass
 
 def requireFields(data, fields):
     # checks if all fields are in data
@@ -32,13 +54,18 @@ def requireFields(data, fields):
 
 def jsonError(error):
     # sends errors
-    pass
+    return jsonify(error=error.description)
 
 # User
 
 def userToDict(row):
     # users into dict
-    pass
+    return {
+        "name": row["name"],
+        "ip": row["ip"],
+        "pubCrypto": row["pubCrypto"],
+        "pubSigning": row["pubSigning"],
+    }
 
 def registerUser():
     # post request to register
