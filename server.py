@@ -50,11 +50,34 @@ def deleteStoredFiles(L):
 
 def requireFields(data, fields):
     # checks if all fields are in data
-    pass
+    
+    # Checks for missing fields
+    missing = []
+    for f in fields:
+        value = data.get(f)
+        if not value:
+            value = ""
+            
+        value = value.strip()
+        
+        if value == "":
+            missing.append(f)
+            
+        # Checks if any fields are missing and stops with error
+        if len(missing) > 0: 
+                missingText = ", ".join(missing)
+                message = "Missing field(s): " + missingText
+                abort(400, description=message)
+        
+        # Everything is good, return the values
+        values = []
+        for f in fields:
+            values.append(data.get(f).strip())
+        return values                
 
 def jsonError(error):
     # sends errors
-    return jsonify(error=error.description)
+    return jsonify(error=error.description), error.code
 
 # User
 
