@@ -119,7 +119,7 @@ def findUpload(fromName, toName, title):
     pass
 
 def download():
-    # get upload and decrypt
+    # get upload
     pass
 
 def deleteUpload():

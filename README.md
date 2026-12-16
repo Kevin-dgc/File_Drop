@@ -8,3 +8,21 @@ Alice will sign the encrypted symmetric key
 All temp files are made and then deleted in the dir the client.py is run in
 
 myIP might not be needed, depends on if this needs to work with a real CA
+
+TODO:
+    change encrypting and signing to work with file locations and not load data into mem - inc max file size
+LeftToDO:
+    GenerateKeyPairs.py
+    
+    getOtherNames - get data from server
+    addSelfToServer - send data to server
+    sendToServer - send data to server
+    downlaodFiles - get data from server
+
+    registerUser - post request to client
+    listUsers - return data
+    getUser - return data
+    upload - post request to client
+    inbox - return data
+    findUpload - return data
+    download - get data from client
