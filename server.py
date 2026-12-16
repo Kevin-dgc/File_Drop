@@ -18,11 +18,36 @@ db_path = os.path.join(data_dir, "filedrop.db")
 
 def initStorage():
     # makes server storage directory
+    os.makedirs(encrypted_dir, exist_ok=True)
+
+    # makes the database with two tables, users and uploads
+    with sqlite3.connect(db_path) as db:
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                name        TEXT PRIMARY KEY,
+                ip          TEXT NOT NULL,
+                pubCrypto   TEXT NOT NULL,
+                pubSigning  TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS uploads (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                fromName    TEXT NOT NULL,
+                fromIP      TEXT NOT NULL,
+                toName      TEXT NOT NULL,
+                toIP        TEXT NOT NULL,
+                title       TEXT NOT NULL,
+                uploadedAt  TEXT NOT NULL,
+                UNIQUE (fromName, toName, title)
+            );
+            """
+        )
 
 def getDataBase():
     # opens one database connection
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
+        g.db = sqlite3.connect(db_path)
         g.db.row_factory = sqlite3.Row
     return g.db
 
