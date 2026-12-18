@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from flask import Flask, abort, g, jsonify, request, send_file
+app = Flask(__name__)
 
 # Static variables
 
@@ -13,6 +14,7 @@ server_dir = os.path.dirname(os.path.abspath(__file__))
 data_dir = os.path.join(server_dir, "server_data")
 encrypted_dir = os.path.join(data_dir, "encrypted_files")
 db_path = os.path.join(data_dir, "filedrop.db")
+PARTS = ("efile", "ekey", "signature")
 
 # Storage
 
@@ -51,21 +53,22 @@ def getDataBase():
         g.db.row_factory = sqlite3.Row
     return g.db
 
+@app.teardown_appcontext
 def closeDataBase(error):
     # closes the database connection
     db = g.pop("db", None)
     if db is not None:
         db.close()
 
-def storedPath(storedName):
+def storedPath(uploadId, part):
     # returns path of stored file
     return os.path.join(encrypted_dir, f"{uploadId}_{part}")
 
-def saveEncryptedFile(fileData):
+def saveEncryptedFile(fileData, uploadId, part):
     # saves uploaded bytes
     fileData.save(storedPath(uploadId, part))
 
-def deleteStoredFiles(L):
+def deleteStoredFiles(uploadId):
     # deletes all stored files
     for part in PARTS:
         try:
@@ -74,32 +77,26 @@ def deleteStoredFiles(L):
             pass
 
 def requireFields(data, fields):
-    # checks if all fields are in data
-    
-    # Checks for missing fields
+    # checks if all required fields are present
     missing = []
+
     for f in fields:
         value = data.get(f)
-        if not value:
-            value = ""
-            
-        value = value.strip()
-        
-        if value == "":
-            missing.append(f)
-            
-        # Checks if any fields are missing and stops with error
-        if len(missing) > 0: 
-                missingText = ", ".join(missing)
-                message = "Missing field(s): " + missingText
-                abort(400, description=message)
-        
-        # Everything is good, return the values
-        values = []
-        for f in fields:
-            values.append(data.get(f).strip())
-        return values                
 
+        if not isinstance(value, str) or not value.strip():
+            missing.append(f)
+
+    if missing:
+        missingText = ", ".join(missing)
+        message = "Missing field(s): " + missingText
+        abort(400, description=message)
+
+    return [data.get(f).strip() for f in fields]             
+
+@app.errorhandler(400)
+@app.errorhandler(404)
+@app.errorhandler(409)
+@app.errorhandler(415)
 def jsonError(error):
     # sends errors
     return jsonify(error=error.description), error.code
@@ -115,23 +112,138 @@ def userToDict(row):
         "pubSigning": row["pubSigning"],
     }
 
+@app.route("/register", methods=["POST"])
 def registerUser():
     # post request to register
-    pass
+    data = request.get_json()
 
+    if not isinstance(data, dict):
+        abort(400, description="Invalid JSON data")
+
+    name, ip, pubCrypto, pubSigning = requireFields(
+        data, ["name", "ip", "pubCrypto", "pubSigning"]
+    )
+
+    db = getDataBase()
+
+    try:
+        db.execute(
+            """
+            INSERT INTO users (name, ip, pubCrypto, pubSigning)
+            VALUES (?, ?, ?, ?)
+            """,
+            (name, ip, pubCrypto, pubSigning)
+        )
+        db.commit()
+
+    except sqlite3.IntegrityError:
+        abort(409, description="Username already registered")
+
+    return jsonify(message="User registered successfully"), 201
+
+@app.route("/users", methods=["GET"])
 def listUsers():
     # get list of users
-    pass
+    db = getDataBase()
 
+    rows = db.execute(
+        "SELECT * FROM users ORDER BY name"
+    ).fetchall()
+
+    return jsonify([userToDict(row) for row in rows])
+
+@app.route("/users/<name>", methods=["GET"])
 def getUser(name):
     # get user
-    pass
+    db = getDataBase()
+
+    row = db.execute(
+        "SELECT * FROM users WHERE name = ?",
+        (name,)
+    ).fetchone()
+
+    if row is None:
+        abort(404, description="User not found")
+
+    return jsonify(userToDict(row))
 
 # Upload
-
+@app.route("/upload", methods=["POST"])
 def upload():
-    # post request to upload
-    pass
+    # gets upload metadata
+    fromName, toName, title = requireFields(
+        request.form, ["fromName", "toName", "title"]
+    )
+
+    # checks that all file components are present
+    for part in PARTS:
+        if part not in request.files:
+            abort(400, description=f"Missing file: {part}")
+
+    db = getDataBase()
+
+    # retrieves sender information
+    sender = db.execute(
+        "SELECT * FROM users WHERE name = ?",
+        (fromName,)
+    ).fetchone()
+
+    # retrieves recipient information
+    recipient = db.execute(
+        "SELECT * FROM users WHERE name = ?",
+        (toName,)
+    ).fetchone()
+
+    if sender is None:
+        abort(404, description="Sender not found")
+
+    if recipient is None:
+        abort(404, description="Recipient not found")
+
+    uploadedAt = datetime.now(timezone.utc).isoformat()
+
+    # creates upload record
+    try:
+        cursor = db.execute(
+            """
+            INSERT INTO uploads
+            (fromName, fromIP, toName, toIP, title, uploadedAt)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                fromName,
+                sender["ip"],
+                toName,
+                recipient["ip"],
+                title,
+                uploadedAt
+            )
+        )
+
+    except sqlite3.IntegrityError:
+        db.rollback()
+        abort(409, description="Upload already exists")
+
+    uploadId = cursor.lastrowid
+
+    # saves encrypted file, key, and signature
+    try:
+        for part in PARTS:
+            saveEncryptedFile(
+                request.files[part], uploadId, part
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        deleteStoredFiles(uploadId)
+        raise
+
+    return jsonify(
+        message="Upload successful",
+        uploadId=uploadId
+    ), 201
 
 # Download
 
@@ -153,7 +265,17 @@ def deleteUpload():
 
 def main():
     # gets host and port from command line
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=5000)
+
+    args = parser.parse_args()
+
+    # initializes server storage
+    initStorage()
+
     # starts server
-    pass
+    app.run(host=args.host, port=args.port)
 
 if __name__ == "__main__": main()
