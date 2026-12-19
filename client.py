@@ -26,7 +26,31 @@ def getServerURL(Server_IP):
 
     return f"http://{Server_IP}"
 
-def getFileLocations():
+
+def getUsers(Server_IP):
+    url = getServerURL(Server_IP) + "/users"
+    
+    res = requests.get(url, timeout=10)
+    res.raise_for_status()
+
+    return res.json()
+
+def getUserName(Server_IP, name):
+    Users = getUsers(Server_IP)
+    for u in Users:
+        if u["name"] == name:
+            otherUser = u
+            break
+    return otherUser
+
+def printgetUsers(Server_IP):
+    users = getUsers(Server_IP)
+ 
+    print("Users:")
+    for user in users:
+        print(f"  {user['name']}  ({user['ip']})")
+
+def getFileLocations(otherName, Server_IP):
     pairs = [
         "pubKeyLocation_NotYours",
         "prvKeyLocation",
@@ -35,28 +59,44 @@ def getFileLocations():
         "signingPrvLocation",
         "signingPubLocation"
     ]
-
+ 
     locations = {}
-
+ 
     usecur = input("Use current files? (y/n): ").lower() == "y"
-
+ 
     if usecur:
         try:
             with open("keyLocations.json") as f:
                 locations = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             print("Configuration not found. Creating new configuration.")
-
+ 
+    # gets the other person's public keys from the server and saves them to files
+    Users = getUsers(Server_IP)
+    for u in Users:
+        if u["name"] == otherName:
+            otherUser = u
+            break
+    otherUser
+ 
+    for pair, field, fileName in [
+        (pairs[0], "pubCrypto", f"{otherName}_encryption_public.pem"),
+        (pairs[3], "pubSigning", f"{otherName}_signing_public.pem"),
+    ]:
+        with open(fileName, "w") as f:
+            f.write(otherUser[field])
+        locations[pair] = fileName
+ 
     for pair in pairs:
         while not os.path.isfile(locations.get(pair, "")):
             locations[pair] = input(f"{pair}: ").strip()
-
+ 
             if not os.path.isfile(locations[pair]):
                 print("File not found. Try again.")
-
+ 
     with open("keyLocations.json", "w") as f:
         json.dump(locations, f, indent=4)
-
+ 
     return (
         (locations[pairs[1]], locations[pairs[2]]),
         (locations[pairs[4]], locations[pairs[5]]),
@@ -84,15 +124,6 @@ def getUserInfo():
             json.dump(info, f, indent=4)
 
     return info["Server_IP"], info["myIP"], info["myName"]
-
-def getOtherNames(Server_IP):
-    # returns a list of all other (Name, IP, pubCypto, pubSigning) tuples
-    pass
-
-def addSelfToServer(Server_IP):
-    # adds your name, ip, pubCypto, pubSigning pairs
-    # might not be used, might add keys mannually else we need a real CA to make sure they say who they say they are
-    pass
 
 def deleteTempFiles(L):
     for f in L:
@@ -229,6 +260,8 @@ def encrypt(filelocation, pubKeyLocation_NotYours, signingPrvLocation, Server_IP
 
 # Decryption functions
 
+
+
 def downloadFiles(Server_IP, otherName, myName, title):
 
     url = getServerURL(Server_IP) + "/download"
@@ -330,6 +363,25 @@ def decryptFile(tempEncryptedFileLocation, symmerticKey, fileName):
         raise FileNotFoundError("ERROR LOADING FILE - decryptsKey")
     # uses symmertric key to decrypt encrypted file and returns file location of decrypted file
     # saves file as fileName
+    
+def getInbox(Server_IP, myName):
+    url = getServerURL(Server_IP) + "/inbox/" + myName
+
+    res = requests.get(url, timeout=10)
+    res.raise_for_status()
+
+    return res.json()
+
+def printgetInbox(Server_IP, myName):
+    uploads = getInbox(Server_IP, myName)
+
+    if not uploads:
+        print("No files in your inbox.")
+        return
+
+    print("Inbox:")
+    for u in uploads:
+        print(f"  From: {u['fromName']} ({u['fromIP']})  Title: {u['title']}  Uploaded: {u['uploadedAt']}")
 
 def decrypt(otherName, otherIP, title,
             signingPubKeyLocation_NotYours,
@@ -382,9 +434,11 @@ def decrypt(otherName, otherIP, title,
 
 def main():
     Server_IP, myIP, myName = getUserInfo() 
-    myKeys, mySigningKeys, OthersPubKeys = getFileLocations()
+    othersName = input("Who is the other person: ")
+    myKeys, mySigningKeys, OthersPubKeys = getFileLocations(othersName, Server_IP)
     # prv, pub   prvsign, pubsign    otherpub,  otherpubsign
     Mode = None
+    printgetUsers(Server_IP)
     while Mode == None:
         Mode = int(input("1) Encrypt\n2) Decrpyt\n"))
         if not (Mode == 1 or Mode == 2):
@@ -397,19 +451,19 @@ def main():
         # verifiy file exists --TODO
         
         title = input("Title of upload: ")
-        toName = input("To who Name: ")
-        toIP = input("To who IP: ")
+        toName = othersName
+        toIP = getUserName(Server_IP, toName)["ip"]
     
         encrypt(filelocation, OthersPubKeys[0], mySigningKeys[0], Server_IP, myName, myIP, title, toName, toIP)
         print("File was uploaded")
     elif Mode == 2:
         # Decrypting
-        otherName = input("Name: ")
-        otherIP = input("IP: ")
-        otherTitle = input("Title: ")
+        printgetInbox(Server_IP, myName)
+        otherIP = getUserName(Server_IP, othersName)["ip"]
+        otherTitle = input("Others Title: ")
         fileName = input("where do you want to save the file: ")
         
-        fileLocation = decrypt(otherName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName, Server_IP)
+        fileLocation = decrypt(othersName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName, Server_IP)
         if fileLocation != None:
             print(f'File has been saved to\n{fileLocation}')
         else:

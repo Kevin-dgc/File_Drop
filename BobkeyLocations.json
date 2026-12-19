@@ -1,0 +1,8 @@
+{
+    "pubKeyLocation_NotYours": "Alice_encryption_public.pem",
+    "prvKeyLocation": "/home/code/Projects/Github/git_school/352/File_Drop/Bob/encryption_private.pem",
+    "pubKeyLocation": "/home/code/Projects/Github/git_school/352/File_Drop/Bob/encryption_public.pem",
+    "signingPubKeyLocation_NotYours": "Alice_signing_public.pem",
+    "signingPrvLocation": "/home/code/Projects/Github/git_school/352/File_Drop/Bob/signing_private.pem",
+    "signingPubLocation": "/home/code/Projects/Github/git_school/352/File_Drop/Bob/signing_public.pem"
+}

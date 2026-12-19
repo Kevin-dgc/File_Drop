@@ -62,7 +62,8 @@ def generateSigningKeys():
     print("Signing key pair generated successfully.")
 
 def main():
-    generateKeys()
-    generateSigningKeys()
+    #generateKeys()
+    #generateSigningKeys()
+    return 1
 
 if __name__ == "__main__": main()
