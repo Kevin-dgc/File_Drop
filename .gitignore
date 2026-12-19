@@ -1,0 +1,23 @@
+# Cryptographic keys
+*.pem
+
+# Local demonstration users
+Alice/
+Bob/
+Charlie/
+
+# Server storage
+server_data/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local configuration
+info.json
+keyLocations.json
+
+# Temporary and test files
+temp*.bin
+test_message.txt
+decrypted_test.txt

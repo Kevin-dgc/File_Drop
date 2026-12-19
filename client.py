@@ -1,13 +1,14 @@
 import json
 import os
 import hashlib
+import requests
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.exceptions import InvalidSignature
 
 OAEP = padding.OAEP(
-    mgf=padding.MGF1(algorithm=hashes.SHA256),
+    mgf=padding.MGF1(algorithm=hashes.SHA256()),
     algorithm=hashes.SHA256(),
     label=None,
 )
@@ -17,58 +18,72 @@ PSS = padding.PSS(
     salt_length=padding.PSS.MAX_LENGTH,
 )
 
+def getServerURL(Server_IP):
+    Server_IP = Server_IP.strip().rstrip("/")
+
+    if Server_IP.startswith(("http://", "https://")):
+        return Server_IP
+
+    return f"http://{Server_IP}"
+
 def getFileLocations():
-    pairs = ["pubKeyLocation_NotYours", "prvKeyLocation", "pubKeyLocation", "signingPubKeyLocation_NotYours", "signingPrvLocation", "signingPubLocation"]
+    pairs = [
+        "pubKeyLocation_NotYours",
+        "prvKeyLocation",
+        "pubKeyLocation",
+        "signingPubKeyLocation_NotYours",
+        "signingPrvLocation",
+        "signingPubLocation"
+    ]
+
     locations = {}
 
-    usecur = input("Use current files? (y/n): ").lower() == 'y'
+    usecur = input("Use current files? (y/n): ").lower() == "y"
+
     if usecur:
         try:
             with open("keyLocations.json") as f:
                 locations = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
-            print("File not found please create file")
-            for pair in pairs:
-                if pair == "prvKeyLocation":
-                        location = input('{pair}: ')
-                        locations[pair] = location
-            with open("keyLocations.json", "w") as f:
-                        json.dump(locations, f, indent=4)
-    else:
-        for pair in pairs:
-            location = input('{pair}: ')
-            locations[pair] = location
-        with open("keyLocations.json", "w") as f:
-            json.dump(locations, f, indent=4)
-        
-    return ((locations[pairs[1]], locations[pairs[2]]), (locations[pairs[4]], locations[pairs[5]]), (locations[pairs[0]], locations[pairs[3]]))
-    # should prompt user if they want to use cur file locations or new ones
-    # attempt to load all file locations from json
-    # prompt user for file location if a file fails to load
-    # no json file
-    # should ask user to provide file location for each file
-    # verify all files exist
-    # save all file location to json
-    # return two pairs (pubKeyLocation_NotYours, prvKeyLocation), (signingPubKeyLocation_NotYours, signingPrvLocation)
+            print("Configuration not found. Creating new configuration.")
+
+    for pair in pairs:
+        while not os.path.isfile(locations.get(pair, "")):
+            locations[pair] = input(f"{pair}: ").strip()
+
+            if not os.path.isfile(locations[pair]):
+                print("File not found. Try again.")
+
+    with open("keyLocations.json", "w") as f:
+        json.dump(locations, f, indent=4)
+
+    return (
+        (locations[pairs[1]], locations[pairs[2]]),
+        (locations[pairs[4]], locations[pairs[5]]),
+        (locations[pairs[0]], locations[pairs[3]])
+    )
 
 def getUserInfo():
+    infofields = ["Server_IP", "myIP", "myName"]
+
     try:
         with open("info.json") as f:
             info = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        infofields = ["Server_IP", "myIP", "myName"]
+
+        if not all(field in info for field in infofields):
+            raise ValueError("Incomplete configuration")
+
+    except (FileNotFoundError, json.JSONDecodeError, ValueError):
         info = {}
+
         for infofield in infofields:
-            cur = input("Please enter {infofield}: ")
+            cur = input(f"Please enter {infofield}: ")
             info[infofield] = cur
+
         with open("info.json", "w") as f:
-                json.dump(info, f, indent=4)
-    return info[infofields[0]], info[infofields[1]], info[infofields[2]]
-    
-    # trys to pull from JSON file name, ip, server ip and returns in order
-    # Server_IP, myIP, myName
-    # if no JSON then prompt user and make JSON
-    pass
+            json.dump(info, f, indent=4)
+
+    return info["Server_IP"], info["myIP"], info["myName"]
 
 def getOtherNames(Server_IP):
     # returns a list of all other (Name, IP, pubCypto, pubSigning) tuples
@@ -100,8 +115,7 @@ def combindHash(L):
 # Encryption functions
 
 def generateSymmetric():
-    key = Fernet.generate_key()
-    return Fernet(key)
+    return Fernet.generate_key()
     # creates a one time use symmetricKey and returns it
 
 def encryptFile(filelocation, symmertricKey):
@@ -116,35 +130,87 @@ def encryptFile(filelocation, symmertricKey):
 
 def encryptKey(symmertricKey, pubKeyLocation_NotYours):
     try:
-        with open(pubKeyLocation_NotYours, 'rb') as f:
-            pub = f.read()
-            return pub.encrypt(symmertricKey, OAEP)
-    except:
-        raise FileNotFoundError("ERROR LOADING OTHER PUB KEY - EncryptKey")
+        with open(pubKeyLocation_NotYours, "rb") as f:
+            pub = serialization.load_pem_public_key(f.read())
+
+        encryptedKey = pub.encrypt(symmertricKey, OAEP)
+
+        with open("tempEncryptedSymmetricKey.bin", "wb") as f:
+            f.write(encryptedKey)
+
+        return "tempEncryptedSymmetricKey.bin"
+
+    except (OSError, ValueError, TypeError) as e:
+        raise ValueError(f"ERROR ENCRYPTING SYMMETRIC KEY: {e}")
     # encrypts Symmertirc Key with other persons pub key and returns file location
 
 def signKey(tempEncryptedSymmertricKeyLocation, tempEncryptedFileLocation, signingPrvLocation, toName, title):
-    # signs the combindHash([encrypted key, encryptedFile, toName, title]) and returns signed key
+
     try:
         data = []
-        with open(tempEncryptedSymmertricKeyLocation, 'rb') as f:
+
+        with open(tempEncryptedSymmertricKeyLocation, "rb") as f:
             data.append(f.read())
-        with open(tempEncryptedFileLocation, 'rb') as f:
-                    data.append(f.read())
+
+        with open(tempEncryptedFileLocation, "rb") as f:
+            data.append(f.read())
+
         data.append(toName.encode())
         data.append(title.encode())
-        data = combindHash(data)
-        
-        with open(signingPrvLocation, 'rb') as f:
-            prv = serialization.load_pem_private_key(f.read(), password=None)
-            return prv.sign(data, PSS, hashes.SHA256())
-    except:
-        raise FileNotFoundError("ERROR LOADING FILE - signKey")
-    pass
 
-def sendToServer(Server_IP, tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignedKey, myName, myIP, title, toName, toIP):
-    # sends all info to server
-    pass
+        data = combindHash(data)
+
+        with open(signingPrvLocation, "rb") as f:
+            prv = serialization.load_pem_private_key(
+                f.read(),
+                password=None
+            )
+
+        signature = prv.sign(data, PSS, hashes.SHA256())
+
+        with open("tempSignature.bin", "wb") as f:
+            f.write(signature)
+
+        return "tempSignature.bin"
+
+    except (OSError, ValueError, TypeError) as e:
+        raise ValueError(f"ERROR GENERATING SIGNATURE: {e}")
+
+def sendToServer(Server_IP, tempEncryptedFileLocation,
+                 tempEncryptedSymmertricKeyLocation,
+                 tempSignedKey, myName, myIP,
+                 title, toName, toIP):
+
+    url = getServerURL(Server_IP) + "/upload"
+
+    data = {
+        "fromName": myName,
+        "toName": toName,
+        "title": title
+    }
+
+    with open(tempEncryptedFileLocation, "rb") as efile, \
+         open(tempEncryptedSymmertricKeyLocation, "rb") as ekey, \
+         open(tempSignedKey, "rb") as signature:
+
+        files = {
+            "efile": efile,
+            "ekey": ekey,
+            "signature": signature
+        }
+
+        response = requests.post(
+            url,
+            data=data,
+            files=files,
+            timeout=10
+        )
+
+    response.raise_for_status()
+
+    print("Server response:", response.json())
+
+    return response.json()
 
 def encrypt(filelocation, pubKeyLocation_NotYours, signingPrvLocation, Server_IP, myName, myIP, title, toName, toIP):
     symmertricKey = generateSymmetric()
@@ -163,33 +229,74 @@ def encrypt(filelocation, pubKeyLocation_NotYours, signingPrvLocation, Server_IP
 
 # Decryption functions
 
-def downlaodFiles(otherName, otherIP, title):
-    # downloads and saves files to locations and return 3 locations in order
-    # tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation
-    pass
+def downloadFiles(Server_IP, otherName, myName, title):
+
+    url = getServerURL(Server_IP) + "/download"
+
+    parts = {
+        "efile": "tempEncryptedFile.bin",
+        "ekey": "tempEncryptedSymmetricKey.bin",
+        "signature": "tempSignature.bin"
+    }
+
+    for part, filename in parts.items():
+
+        params = {
+            "fromName": otherName,
+            "toName": myName,
+            "title": title,
+            "part": part
+        }
+
+        response = requests.get(
+            url,
+            params=params,
+            timeout=10
+        )
+
+        response.raise_for_status()
+
+        with open(filename, "wb") as f:
+            f.write(response.content)
+
+        print(f"Downloaded: {part}")
+
+    return (
+        parts["efile"],
+        parts["ekey"],
+        parts["signature"]
+    )
 
 def checkSignKey(signingPubKeyLocation_NotYours, tempEncryptedSymmertricKeyLocation, tempSignatureLocation, tempEncryptedFileLocation, toName, title):
     try:
-            data = []
-            with open(tempEncryptedSymmertricKeyLocation, 'rb') as f:
-                data.append(f.read())
-            with open(tempEncryptedFileLocation, 'rb') as f:
-                        data.append(f.read())
-            with open(tempSignatureLocation, 'rb') as f:
-                signature = f.read() 
-            with open(signingPubKeyLocation_NotYours, 'rb') as f:
-                pub = serialization.load_pem_public_key(f.read())
-            data.append(toName.encode())
-            data.append(title.encode())
-            data = combindHash(data)
-            
-            try:
-                pub.verify(signature, data, PSS, hashes.SHA256())
-                return True
-            except InvalidSignature("SIGNATURE DOES NOT MATCH - checkSignKey"):
-                return False
-    except:
-        raise FileNotFoundError("ERROR LOADING FILE - checkSignKey")
+        data = []
+
+        with open(tempEncryptedSymmertricKeyLocation, "rb") as f:
+            data.append(f.read())
+
+        with open(tempEncryptedFileLocation, "rb") as f:
+            data.append(f.read())
+
+        with open(tempSignatureLocation, "rb") as f:
+            signature = f.read()
+
+        with open(signingPubKeyLocation_NotYours, "rb") as f:
+            pub = serialization.load_pem_public_key(f.read())
+
+        data.append(toName.encode())
+        data.append(title.encode())
+
+        data = combindHash(data)
+
+        try:
+            pub.verify(signature, data, PSS, hashes.SHA256())
+            return True
+
+        except InvalidSignature:
+            return False
+
+    except (OSError, ValueError, TypeError) as e:
+        raise ValueError(f"ERROR VERIFYING SIGNATURE: {e}")
     
     # returns true/false if it decrypts to tempEncryptedSymmertricKeyLocation 
     # check if combindHash([encrypted key, encryptedFile, toName, title] = verify tempSignedKeyLocation with signingPubKeyLocation_NotYours
@@ -197,15 +304,19 @@ def checkSignKey(signingPubKeyLocation_NotYours, tempEncryptedSymmertricKeyLocat
 
 def decryptsKey(tempEncryptedSymmertricKeyLocation, prvKeyLocation):
     try:
-            with open(tempEncryptedSymmertricKeyLocation, 'rb') as f:
-                file = f.read()
-            with open(prvKeyLocation, 'rb') as f:
-                prv = serialization.load_pem_private_key(f.read(), password=None)
-                return Fernet(prv).decrypt(file, OAEP)
-    except:
-        raise FileNotFoundError("ERROR LOADING FILE - decryptsKey")
-    # decrypts symmertric key with prvkey and returns it
-    pass
+        with open(tempEncryptedSymmertricKeyLocation, "rb") as f:
+            encryptedKey = f.read()
+
+        with open(prvKeyLocation, "rb") as f:
+            prv = serialization.load_pem_private_key(
+                f.read(),
+                password=None
+            )
+
+        return prv.decrypt(encryptedKey, OAEP)
+
+    except (OSError, ValueError, TypeError) as e:
+        raise ValueError(f"ERROR DECRYPTING SYMMETRIC KEY: {e}")
 
 def decryptFile(tempEncryptedFileLocation, symmerticKey, fileName):
     try:
@@ -220,20 +331,54 @@ def decryptFile(tempEncryptedFileLocation, symmerticKey, fileName):
     # uses symmertric key to decrypt encrypted file and returns file location of decrypted file
     # saves file as fileName
 
-def decrypt(otherName, otherIP, title, signingPubKeyLocation_NotYours, prvKeyLocation, fileName, myName):
-    tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation =  downlaodFiles(otherName, otherIP, title) 
-    
-    signedCorrectly = checkSignKey(signingPubKeyLocation_NotYours, tempEncryptedSymmertricKeyLocation, tempSignatureLocation, tempEncryptedFileLocation, myName, title)
-    
-    if(signedCorrectly):
-        symmerticKey = decryptsKey(tempEncryptedSymmertricKeyLocation, prvKeyLocation)
-        DecryptedFileLocation = decryptFile(tempEncryptedFileLocation, symmerticKey, fileName)
-        
-        deleteTempFiles([tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation])
-        return DecryptedFileLocation
-    else:
-        deleteTempFiles([tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation])
-        return None
+def decrypt(otherName, otherIP, title,
+            signingPubKeyLocation_NotYours,
+            prvKeyLocation, fileName, myName, Server_IP):
+
+    tempEncryptedFileLocation, \
+    tempEncryptedSymmertricKeyLocation, \
+    tempSignatureLocation = downloadFiles(
+        Server_IP, otherName, myName, title
+    )
+
+    try:
+        signedCorrectly = checkSignKey(
+            signingPubKeyLocation_NotYours,
+            tempEncryptedSymmertricKeyLocation,
+            tempSignatureLocation,
+            tempEncryptedFileLocation,
+            myName,
+            title
+        )
+
+        if signedCorrectly:
+            print("Digital signature verified successfully.")
+
+            symmerticKey = decryptsKey(
+                tempEncryptedSymmertricKeyLocation,
+                prvKeyLocation
+            )
+
+            print("Symmetric key recovered successfully.")
+
+            DecryptedFileLocation = decryptFile(
+                tempEncryptedFileLocation,
+                symmerticKey,
+                fileName
+            )
+
+            return DecryptedFileLocation
+
+        else:
+            print("Digital signature verification failed.")
+            return None
+
+    finally:
+        deleteTempFiles([
+            tempEncryptedFileLocation,
+            tempEncryptedSymmertricKeyLocation,
+            tempSignatureLocation
+        ])
 
 def main():
     Server_IP, myIP, myName = getUserInfo() 
@@ -264,7 +409,7 @@ def main():
         otherTitle = input("Title: ")
         fileName = input("where do you want to save the file: ")
         
-        fileLocation = decrypt(otherName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName)
+        fileLocation = decrypt(otherName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName, Server_IP)
         if fileLocation != None:
             print(f'File has been saved to\n{fileLocation}')
         else:

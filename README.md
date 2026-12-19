@@ -26,3 +26,13 @@ LeftToDO:
     inbox - return data
     findUpload - return data
     download - get data from client
+
+Installing Dependencies:
+Before running the application, install the required Python libraries:
+    py -m pip install flask cryptography requests
+
+Starting the Server
+    py server.py
+
+Generating Key Pairs
+    py GenerateKeyPairs.py
