@@ -247,21 +247,78 @@ def upload():
 
 # Download
 
+def uploadToDict(row):
+    # upload row into dict (metadata only, no file contents)
+    return {
+        "id": row["id"],
+        "fromName": row["fromName"],
+        "fromIP": row["fromIP"],
+        "toName": row["toName"],
+        "toIP": row["toIP"],
+        "title": row["title"],
+        "uploadedAt": row["uploadedAt"],
+    }
+ 
+@app.route("/inbox/<toName>", methods=["GET"])
 def inbox(toName):
     # get list of uploads
-    pass
+    db = getDataBase()
+ 
+    recipient = db.execute("SELECT name FROM users WHERE name = ?", (toName,)).fetchone()
+ 
+    if recipient is None:
+        abort(404, description="User not found")
+ 
+    rows = db.execute(
+        "SELECT * FROM uploads WHERE toName = ? ORDER BY uploadedAt DESC", (toName,)).fetchall()
+ 
+    return jsonify([uploadToDict(row) for row in rows])
 
 def findUpload(fromName, toName, title):
     # matching upload
-    pass
+    db = getDataBase()
+ 
+    row = db.execute(
+        """
+        SELECT * FROM uploads
+        WHERE fromName = ? AND toName = ? AND title = ?
+        """,(fromName, toName, title)).fetchone()
+ 
+    if row is None:
+        abort(404, description="Upload not found")
+ 
+    return row
 
+@app.route("/download", methods=["GET"])
 def download():
     # get upload
-    pass
-
+    fromName, toName, title, part = requireFields( request.args, ["fromName", "toName", "title", "part"])
+ 
+    if part not in PARTS:
+        abort(400, description="part must be one of: " + ", ".join(PARTS))
+ 
+    upload = findUpload(fromName, toName, title)
+    path = storedPath(upload["id"], part)
+ 
+    if not os.path.isfile(path):
+        abort(404, description="Stored file not found")
+ 
+    return send_file(path, as_attachment=True, download_name=f"{part}.bin")
+    
+@app.route("/upload", methods=["DELETE"])
 def deleteUpload():
     # deletes upload
-    pass
+    fromName, toName, title = requireFields(request.args, ["fromName", "toName", "title"])
+    upload = findUpload(fromName, toName, title)
+    uploadId = upload["id"]
+ 
+    db = getDataBase()
+    db.execute("DELETE FROM uploads WHERE id = ?", (uploadId,))
+    db.commit()
+ 
+    deleteStoredFiles(uploadId)
+ 
+    return jsonify(message="Upload deleted")
 
 def main():
     # gets host and port from command line
