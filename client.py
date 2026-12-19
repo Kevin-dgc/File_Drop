@@ -318,7 +318,7 @@ def decrypt(otherName, otherIP, title, signingPubKeyLocation_NotYours, prvKeyLoc
 def main():
     Server_IP, myIP, myName = getUserInfo() 
     myKeys, mySigningKeys, OthersPubKeys = getFileLocations()
-    addSelftoServer(
+    addSelfToServer(
          Server_IP,
          myName,
          myIP,
