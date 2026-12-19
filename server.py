@@ -1,5 +1,4 @@
 # imports
-
 import argparse
 import os
 import sqlite3

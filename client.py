@@ -1,4 +1,5 @@
 import json
+import requests
 import os
 import hashlib
 from cryptography.fernet import Fernet
@@ -16,6 +17,11 @@ PSS = padding.PSS(
     mgf=padding.MGF1(hashes.SHA256()),
     salt_length=padding.PSS.MAX_LENGTH,
 )
+
+def getServerURL(Server_IP):
+     if Server_IP.startswith("http://") or Server_IP.startswith("https://"):
+          return Server_IP.rstrip("/")
+     return "http://" + Server_IP.rstrip("/") + ":5000"
 
 def getFileLocations():
     pairs = ["pubKeyLocation_NotYours", "prvKeyLocation", "pubKeyLocation", "signingPubKeyLocation_NotYours", "signingPrvLocation", "signingPubLocation"]
@@ -72,12 +78,43 @@ def getUserInfo():
 
 def getOtherNames(Server_IP):
     # returns a list of all other (Name, IP, pubCypto, pubSigning) tuples
-    pass
+    response = requests.get(
+         getServerURL(Server_IP) + "/users",
+         timeout = 10
+    )
+    response.raise_for_status()
+    users = response.json()
+    otherUsers = []
+    for user in users:
+         otherUsers.append((
+              user["name"],
+              user["ip"],
+              user["pubCrypto"],
+              user["pubsigning"]
+         ))
+    return otherUsers
 
-def addSelfToServer(Server_IP):
+def addSelfToServer(Server_IP, myName, myIP, pubCryptoLocation, pubSigningLocation):
+    with open(pubCryptoLocation, "r") as f:
+         pubCrypto = f.read()
+    with open(pubSigningLocation, "r") as f:
+         pubSigning = f.read()
+    data = {
+         "name": myName,
+         "ip": myIP,
+         "pubCrypto": pubCrypto,
+         "pubSigning": pubSigning
+    }
+    response = requests.post(
+         getServerURL(Server_IP) + "/register",
+         json = data,
+         timeout = 10
+    )
+    response.raise_for_status()
+    return response.json()
+
     # adds your name, ip, pubCypto, pubSigning pairs
     # might not be used, might add keys mannually else we need a real CA to make sure they say who they say they are
-    pass
 
 def deleteTempFiles(L):
     for f in L:
@@ -144,7 +181,27 @@ def signKey(tempEncryptedSymmertricKeyLocation, tempEncryptedFileLocation, signi
 
 def sendToServer(Server_IP, tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignedKey, myName, myIP, title, toName, toIP):
     # sends all info to server
-    pass
+    data = {
+         "fromName": myName,
+         "toName": toName,
+         "title": title
+    }
+    with open(tempEncryptedFileLocation, "rb") as encryptedFile, \
+         open(tempEncryptedSymmertricKeyLocation, "rb") as encryptedKey:
+
+        files = {
+            "efile": ("efile.bin", encryptedFile),
+            "ekey": ("ekey.bin", encryptedKey),
+            "signature": ("signature.bin", tempSignedKey)
+        }
+        response = requests.post(
+             getServerURL(Server_IP) + "/upload",
+             data = data,
+             files = files,
+             timeout = 60
+        )
+    response.raise_for_status()
+    return response.json()
 
 def encrypt(filelocation, pubKeyLocation_NotYours, signingPrvLocation, Server_IP, myName, myIP, title, toName, toIP):
     symmertricKey = generateSymmetric()
@@ -163,10 +220,33 @@ def encrypt(filelocation, pubKeyLocation_NotYours, signingPrvLocation, Server_IP
 
 # Decryption functions
 
-def downlaodFiles(otherName, otherIP, title):
+def downlaodFiles(otherName, myName, title, Server_IP):
     # downloads and saves files to locations and return 3 locations in order
     # tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation
-    pass
+    url = getServerURL(Server_IP) + "/download"
+    parts = {
+        "efile": "tempEncryptedFile.bin",
+        "ekey": "tempEncryptedKey.bin",
+        "signature": "tempSignature.bin"
+    }
+    downloadedFiles = []
+    for part, filename in parts.items():
+        response = requests.get(
+            url,
+            params={
+                "fromName": otherName,
+                "toName": myName,
+                "title": title,
+                "part": part
+            },
+            timeout=60
+        )
+        response.raise_for_status()
+        with open(filename, "wb") as f:
+            f.write(response.content)
+
+        downloadedFiles.append(filename)
+    return tuple(downloadedFiles)
 
 def checkSignKey(signingPubKeyLocation_NotYours, tempEncryptedSymmertricKeyLocation, tempSignatureLocation, tempEncryptedFileLocation, toName, title):
     try:
@@ -220,8 +300,8 @@ def decryptFile(tempEncryptedFileLocation, symmerticKey, fileName):
     # uses symmertric key to decrypt encrypted file and returns file location of decrypted file
     # saves file as fileName
 
-def decrypt(otherName, otherIP, title, signingPubKeyLocation_NotYours, prvKeyLocation, fileName, myName):
-    tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation =  downlaodFiles(otherName, otherIP, title) 
+def decrypt(otherName, otherIP, title, signingPubKeyLocation_NotYours, prvKeyLocation, fileName, myName, Server_IP):
+    tempEncryptedFileLocation, tempEncryptedSymmertricKeyLocation, tempSignatureLocation =  downlaodFiles(otherName, myName, Server_IP) 
     
     signedCorrectly = checkSignKey(signingPubKeyLocation_NotYours, tempEncryptedSymmertricKeyLocation, tempSignatureLocation, tempEncryptedFileLocation, myName, title)
     
@@ -238,6 +318,13 @@ def decrypt(otherName, otherIP, title, signingPubKeyLocation_NotYours, prvKeyLoc
 def main():
     Server_IP, myIP, myName = getUserInfo() 
     myKeys, mySigningKeys, OthersPubKeys = getFileLocations()
+    addSelftoServer(
+         Server_IP,
+         myName,
+         myIP,
+         myKeys[1],
+         mySigningKeys[1]
+    )
     # prv, pub   prvsign, pubsign    otherpub,  otherpubsign
     Mode = None
     while Mode == None:
@@ -264,7 +351,7 @@ def main():
         otherTitle = input("Title: ")
         fileName = input("where do you want to save the file: ")
         
-        fileLocation = decrypt(otherName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName)
+        fileLocation = decrypt(otherName, otherIP, otherTitle, OthersPubKeys[1], myKeys[0], fileName, myName, Server_IP)
         if fileLocation != None:
             print(f'File has been saved to\n{fileLocation}')
         else:
